@@ -8,6 +8,8 @@ Pawnshops that buy items at panel prices, and scrapyards that take unregistered 
 - Scrapping is the two-step timed action (lib `PendingActions`: token, 80% time check); the vehicle is deleted on the server. Only world vehicles are taken: a server-created vehicle (population type 7 "mission": rentals, job and service cars, owned cars, the armored truck) or one registered in ai-vehicles is refused (`PAWN_ERR_OWNED`).
 - The scrap cooldown is a lib `KeyedCooldowns` by character id, so a reconnect does not reset it.
 - Each shop and yard has its blip look in the panel (`blipStyle`, `blip` widget) next to its on / off switch.
+- Opening hours per shop (`openFrom` / `openTo`, in-game clock through lib `world.getTime()`, both included, past midnight wraps, equal = always; lib `inHours`; kora_pawnshop): offers, sales and melting are refused while closed (`PAWN_ERR_CLOSED`); without a clock script the shop is always open.
+- Melting (`server/melt.ts`, kora_pawnshop GPL-3.0): a shop's `melts` rows (item, minutes per piece, one or two results per piece). A shop with rows opens a counter menu (sell / melt / collect). Items handed in become a batch in the character's metadata `pawnMelts` (at most 5, epoch `readyAt`, so a logout or restart keeps them) and are collected at the same shop once ready; a batch is handed over whole or kept whole (`canCarryItems`). Defaults: goldchain, diamond_ring, rolex into goldbar (rolex also an electronickit).
 - Settings (account, scrap time and cooldown) stay server-only; shops and yards are `sync: "all"` for the points and blips.
 
 ## Contracts

@@ -26,6 +26,32 @@
         "name": "rolex",
         "price": 75
       }
+    ],
+    "melts": [
+      {
+        "item": "goldchain",
+        "minutes": 0.15,
+        "result": "goldbar",
+        "amount": 2,
+        "result2": "",
+        "amount2": 0
+      },
+      {
+        "item": "diamond_ring",
+        "minutes": 0.15,
+        "result": "goldbar",
+        "amount": 1,
+        "result2": "",
+        "amount2": 0
+      },
+      {
+        "item": "rolex",
+        "minutes": 0.15,
+        "result": "goldbar",
+        "amount": 1,
+        "result2": "electronickit",
+        "amount2": 1
+      }
     ]
   },
   "diving_delperro": {
@@ -49,6 +75,32 @@
       {
         "name": "coral",
         "price": 75
+      }
+    ],
+    "melts": [
+      {
+        "item": "goldchain",
+        "minutes": 0.15,
+        "result": "goldbar",
+        "amount": 2,
+        "result2": "",
+        "amount2": 0
+      },
+      {
+        "item": "diamond_ring",
+        "minutes": 0.15,
+        "result": "goldbar",
+        "amount": 1,
+        "result2": "",
+        "amount2": 0
+      },
+      {
+        "item": "rolex",
+        "minutes": 0.15,
+        "result": "goldbar",
+        "amount": 1,
+        "result2": "electronickit",
+        "amount2": 1
       }
     ]
   }

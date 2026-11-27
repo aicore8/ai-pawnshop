@@ -7,7 +7,7 @@ import {
   notify,
 } from "@aicore8/lib/client";
 import { Locale } from "common";
-import { EVENTS, toOffers } from "common/pawn";
+import { EVENTS, toBatches, toMeltables, toOffers } from "common/pawn";
 
 const FAR = { fallback: "PAWN_ERR_FAR" };
 
@@ -46,6 +46,70 @@ export async function pawn(shopId: string, title: string): Promise<void> {
     if (!values || !(count >= 1 && count <= offer.count)) continue;
     await callAction(EVENTS.sell, [shopId, offer.name, count], FAR);
   }
+}
+
+/** A shop that also melts: sell, hand items in to melt, or collect what has melted (kora_pawnshop). */
+export async function counter(shopId: string, title: string): Promise<void> {
+  const pick = await menu({
+    title,
+    items: [
+      { id: "sell", label: Locale("PAWN_MENU_SELL"), icon: "money-bill-wave" },
+      { id: "melt", label: Locale("PAWN_MENU_MELT"), icon: "flask" },
+      { id: "collect", label: Locale("PAWN_MENU_COLLECT"), icon: "box-open" },
+    ],
+  });
+  if (pick === "sell") return pawn(shopId, title);
+  if (pick === "collect")
+    return void (await callAction(EVENTS.collect, [shopId], FAR));
+  if (pick === "melt") return melt(shopId, title);
+}
+
+/** The furnace: what melts now (with the time left), then pick an item and how many to hand in. */
+async function melt(shopId: string, title: string): Promise<void> {
+  const state = await callAction(EVENTS.meltState, [shopId], FAR);
+  if (!state) return;
+  const meltable = toMeltables(state.meltable);
+  const batches = toBatches(state.batches);
+  const pick = await menu({
+    title,
+    items: [
+      ...batches.map((b, i) => ({
+        id: `batch:${i}`,
+        label: `${b.count}x ${b.label}`,
+        description:
+          b.readyIn > 0
+            ? Locale("PAWN_MELT_LEFT", Math.ceil(b.readyIn / 60))
+            : Locale("PAWN_MELT_READY"),
+        icon: "clock",
+        disabled: true,
+      })),
+      ...meltable.map((m) => ({
+        id: m.name,
+        label: m.label,
+        description: Locale("PAWN_MELT_OFFER", m.count, m.minutes),
+        icon: "flask",
+      })),
+    ],
+  });
+  const item = meltable.find((m) => m.name === pick);
+  if (!item) return;
+  const values = await input({
+    title: item.label,
+    confirm: Locale("PAWN_MELT"),
+    fields: [
+      {
+        name: "count",
+        label: Locale("PAWN_COUNT"),
+        type: "number",
+        min: 1,
+        max: item.count,
+        placeholder: String(item.count),
+      },
+    ],
+  });
+  const count = Math.floor(Number(values?.count));
+  if (!values || !(count >= 1 && count <= item.count)) return;
+  await callAction(EVENTS.melt, [shopId, item.name, count], FAR);
 }
 
 /** The closest vehicle within 6 m of the player, on foot. */

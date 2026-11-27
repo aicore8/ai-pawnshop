@@ -143,6 +143,74 @@
               "price"
             ]
           }
+        },
+        "openFrom": {
+          "description": "Open from: In-game clock hours, both included; past midnight wraps (22 to 4). The same hour twice: always open.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 23
+        },
+        "openTo": {
+          "description": "Open until: In-game clock hours, both included; past midnight wraps (22 to 4). The same hour twice: always open.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 23
+        },
+        "melts": {
+          "description": "Meltable items",
+          "type": "array",
+          "maxItems": 30,
+          "items": {
+            "type": "object",
+            "properties": {
+              "item": {
+                "description": "Item",
+                "type": "string",
+                "minLength": 2,
+                "maxLength": 48,
+                "pattern": "^[a-z0-9_]{2,48}$"
+              },
+              "minutes": {
+                "description": "Minutes per piece",
+                "type": "number",
+                "minimum": 0.05,
+                "maximum": 60
+              },
+              "result": {
+                "description": "Gives",
+                "type": "string",
+                "minLength": 2,
+                "maxLength": 48,
+                "pattern": "^[a-z0-9_]{2,48}$"
+              },
+              "amount": {
+                "description": "Amount",
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100
+              },
+              "result2": {
+                "description": "Also gives",
+                "type": "string",
+                "minLength": 0,
+                "maxLength": 48
+              },
+              "amount2": {
+                "description": "Amount",
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100
+              }
+            },
+            "required": [
+              "item",
+              "minutes",
+              "result",
+              "amount",
+              "result2",
+              "amount2"
+            ]
+          }
         }
       },
       "required": [

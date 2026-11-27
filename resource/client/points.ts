@@ -2,7 +2,7 @@ import { AdminWorld, Points } from "@aicore8/lib/client";
 import { RecordObjects } from "@aicore8/lib/shared";
 import { Locale } from "common";
 import { readShop, readYard } from "common/pawn";
-import { pawn, scrap } from "./actions";
+import { counter, pawn, scrap } from "./actions";
 
 const world = new AdminWorld(["shops", "scrapyards"]);
 
@@ -15,7 +15,10 @@ new RecordObjects(world, "shops", readShop, (id, shop) => {
     label: Locale("PAWN_PROMPT_SHOP", shop.label),
     icon: "sack-dollar",
     blip: shop.blip ? { ...shop.blipStyle, label: shop.label } : undefined,
-    onPressed: () => pawn(shop.id, shop.label),
+    onPressed: () =>
+      shop.melts.length > 0
+        ? counter(shop.id, shop.label)
+        : pawn(shop.id, shop.label),
   });
   return () => points.remove(`shop:${id}`);
 });

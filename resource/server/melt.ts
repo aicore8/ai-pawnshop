@@ -1,0 +1,205 @@
+import {
+  aiLog,
+  inventory,
+  isNear,
+  notify,
+  onClientCallback,
+  world,
+} from "@aicore8/lib/server";
+import {
+  fail,
+  inHours,
+  oneArg,
+  readInt,
+  readText,
+  record,
+} from "@aicore8/lib/shared";
+import { Locale } from "common";
+import {
+  EVENTS,
+  type Meltable,
+  type MeltBatchView,
+  type Shop,
+} from "common/pawn";
+import { core, shops } from "./content";
+
+/**
+ * Melting (kora_pawnshop, GPL-3.0): items handed in at a shop melt for their minutes per piece and are collected there
+ * later. The batches live in the character's metadata `pawnMelts`, so they survive a logout or a restart; the clock
+ * is the server's epoch, so a restart does not reset it.
+ */
+const META = "pawnMelts";
+const MAX_BATCHES = 5;
+
+interface Batch {
+  shop: string;
+  item: string;
+  count: number;
+  readyAt: number;
+  out: Array<{ item: string; count: number }>;
+}
+
+/** The shop is open by the game clock (no clock script: always). */
+export function isOpen(shop: Shop): boolean {
+  const time = world.getTime();
+  return !time || inHours(time.hour, shop.openFrom, shop.openTo);
+}
+
+/** The shop the player stands at, open; or the failure to answer. */
+export function shopAt(source: number, id: string) {
+  const shop = shops.get(id);
+  if (!shop || !isNear(source, shop.coords, 3))
+    return { error: fail("PAWN_ERR_FAR") };
+  if (!isOpen(shop)) return { error: fail("PAWN_ERR_CLOSED") };
+  return { shop };
+}
+
+function batchesOf(source: number): Batch[] {
+  const raw: unknown = core.GetMeta(source, META);
+  if (!Array.isArray(raw)) return [];
+  return raw.slice(0, MAX_BATCHES).flatMap((v) => {
+    const b = record(v);
+    const out = Array.isArray(b.out)
+      ? b.out.flatMap((o) => {
+          const r = record(o);
+          return typeof r.item === "string" && typeof r.count === "number"
+            ? [{ item: r.item, count: r.count }]
+            : [];
+        })
+      : [];
+    return typeof b.shop === "string" &&
+      typeof b.item === "string" &&
+      typeof b.count === "number" &&
+      typeof b.readyAt === "number"
+      ? [
+          {
+            shop: b.shop,
+            item: b.item,
+            count: b.count,
+            readyAt: b.readyAt,
+            out,
+          },
+        ]
+      : [];
+  });
+}
+
+const save = (source: number, list: Batch[]) =>
+  core.SetMeta(source, META, list.length ? list : null);
+
+const labelOf = (item: string) =>
+  inventory.getItemDefinition(item)?.label ?? item;
+
+onClientCallback(
+  EVENTS.meltState,
+  { args: oneArg((v) => readText(v, 64)) },
+  (source, id) => {
+    const at = shopAt(source, id);
+    if (!at.shop) return at.error;
+    const rows = new Map(at.shop.melts.map((m) => [m.item, m]));
+    const meltable = new Map<string, Meltable>();
+    for (const stack of inventory.getItems(source)) {
+      const row = rows.get(stack.name);
+      if (!row) continue;
+      const entry = meltable.get(stack.name) ?? {
+        name: stack.name,
+        label: stack.label,
+        count: 0,
+        minutes: row.minutes,
+      };
+      entry.count += stack.count;
+      meltable.set(stack.name, entry);
+    }
+    const now = Date.now();
+    const batches: MeltBatchView[] = batchesOf(source)
+      .filter((b) => b.shop === id)
+      .map((b) => ({
+        label: labelOf(b.item),
+        count: b.count,
+        readyIn: Math.max(0, Math.ceil((b.readyAt - now) / 1000)),
+      }));
+    return { ok: true, meltable: [...meltable.values()], batches };
+  },
+);
+
+onClientCallback(
+  EVENTS.melt,
+  {
+    args: ([id, item, count]): [string, string, number] | null => {
+      const shop = readText(id, 64);
+      const name = readText(item, 64);
+      const n = readInt(count, 1, 1000);
+      return shop === null || name === null || n === null
+        ? null
+        : [shop, name, n];
+    },
+    lock: true,
+  },
+  (source, id, item, count) => {
+    const at = shopAt(source, id);
+    if (!at.shop) return at.error;
+    const row = at.shop.melts.find((m) => m.item === item);
+    if (!row) return fail("PAWN_ERR_NOT_MELTING");
+    const list = batchesOf(source);
+    if (list.length >= MAX_BATCHES) return fail("PAWN_ERR_FURNACE_FULL");
+    if (!inventory.removeItem(source, item, count))
+      return fail("PAWN_ERR_COUNT");
+    const out = [{ item: row.result, count: row.amount * count }];
+    if (row.result2 && row.amount2 > 0)
+      out.push({ item: row.result2, count: row.amount2 * count });
+    const ms = Math.ceil(count * row.minutes * 60_000);
+    list.push({ shop: id, item, count, readyAt: Date.now() + ms, out });
+    save(source, list);
+    notify(
+      source,
+      Locale("PAWN_MELTING", Math.max(1, Math.ceil(ms / 60_000))),
+      "info",
+    );
+    aiLog("pawn", `melting ${count} ${item}`, {
+      source,
+      metadata: { shop: id, ms },
+    });
+    return { ok: true };
+  },
+);
+
+onClientCallback(
+  EVENTS.collect,
+  { args: oneArg((v) => readText(v, 64)), lock: true },
+  (source, id) => {
+    const at = shopAt(source, id);
+    if (!at.shop) return at.error;
+    const now = Date.now();
+    const keep: Batch[] = [];
+    let given = 0;
+    let full = false;
+    for (const batch of batchesOf(source)) {
+      if (batch.shop !== id || batch.readyAt > now) {
+        keep.push(batch);
+        continue;
+      }
+      // A batch is handed over whole or kept whole: nothing is lost to a full inventory.
+      if (
+        !inventory.canCarryItems(
+          source,
+          batch.out.map((o) => ({ name: o.item, count: o.count })),
+        )
+      ) {
+        full = true;
+        keep.push(batch);
+        continue;
+      }
+      for (const o of batch.out) inventory.addItem(source, o.item, o.count);
+      given++;
+    }
+    save(source, keep);
+    if (given === 0)
+      return fail(full ? "PAWN_ERR_FULL" : "PAWN_ERR_NOTHING_READY");
+    notify(source, Locale("PAWN_COLLECTED"), "success");
+    aiLog("pawn", `collected ${given} melted batches`, {
+      source,
+      metadata: { shop: id },
+    });
+    return { ok: true };
+  },
+);

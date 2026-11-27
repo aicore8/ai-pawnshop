@@ -9,6 +9,7 @@ import { fail, oneArg, readInt, readText } from "@aicore8/lib/shared";
 import { Locale } from "common";
 import { EVENTS, type Offer } from "common/pawn";
 import { core, settings, shops } from "./content";
+import { isOpen } from "./melt";
 
 /** What the shop buys that the player carries, summed over stacks (the sell menu's one snapshot). */
 onClientCallback(
@@ -17,6 +18,7 @@ onClientCallback(
   (source, id) => {
     const shop = shops.get(id);
     if (!shop || !isNear(source, shop.coords, 3)) return fail("PAWN_ERR_FAR");
+    if (!isOpen(shop)) return fail("PAWN_ERR_CLOSED");
     const offers = new Map<string, Offer>();
     for (const stack of inventory.getItems(source)) {
       const price = shop.prices.get(stack.name);
@@ -50,6 +52,7 @@ onClientCallback(
   (source, id, item, count) => {
     const shop = shops.get(id);
     if (!shop || !isNear(source, shop.coords, 3)) return fail("PAWN_ERR_FAR");
+    if (!isOpen(shop)) return fail("PAWN_ERR_CLOSED");
     const price = shop.prices.get(item);
     if (price === undefined) return fail("PAWN_ERR_NOT_BUYING");
     if (!inventory.removeItem(source, item, count))

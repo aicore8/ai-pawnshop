@@ -18,6 +18,12 @@ export const EVENTS = {
   sell: "ai-pawnshop:sell",
   /** Callback: (yardId, netId) -> { ok } starts taking a vehicle apart (the server runs the progress bar and pays). */
   scrapStart: "ai-pawnshop:scrapStart",
+  /** Callback: (shopId) -> { ok, meltable: Meltable[], batches: MeltBatchView[] } what can be melted here, what melts. */
+  meltState: "ai-pawnshop:meltState",
+  /** Callback: (shopId, item, count) -> { ok } hands items in to melt (ready after their minutes). */
+  melt: "ai-pawnshop:melt",
+  /** Callback: (shopId) -> { ok } takes what has melted at this shop. */
+  collect: "ai-pawnshop:collect",
 } as const;
 
 type Point = { x: number; y: number; z: number };
@@ -65,7 +71,39 @@ export interface Shop {
   blipStyle: BlipStyle;
   /** Item -> dollars paid per piece. */
   prices: Map<string, number>;
+  /** Game clock hours (0-23, both included) the shop is open; equal = always (kora_pawnshop). */
+  openFrom: number;
+  openTo: number;
+  /** Items this shop melts (kora_pawnshop): minutes per piece, what each piece gives. */
+  melts: MeltRow[];
 }
+
+export interface MeltRow {
+  item: string;
+  minutes: number;
+  result: string;
+  amount: number;
+  result2: string;
+  amount2: number;
+}
+
+const readMelts = (v: unknown): MeltRow[] =>
+  list(v).flatMap((r) => {
+    const item = str(r.item, "", 48);
+    const result = str(r.result, "", 48);
+    return item && result
+      ? [
+          {
+            item,
+            minutes: num(r.minutes, 0.15, 0.05, 60),
+            result,
+            amount: int(r.amount, 1, 1, 100),
+            result2: str(r.result2, "", 48),
+            amount2: int(r.amount2, 0, 0, 100),
+          },
+        ]
+      : [];
+  });
 
 /** One shop record (`panel.records` / `RecordObjects` reader). */
 export function readShop(id: string, v: Record<string, unknown>): Shop {
@@ -81,6 +119,9 @@ export function readShop(id: string, v: Record<string, unknown>): Shop {
     blip: bool(v.blip, true),
     blipStyle: blipStyle(v.blipStyle, SHOP_BLIP),
     prices,
+    openFrom: int(v.openFrom, 0, 0, 23),
+    openTo: int(v.openTo, 0, 0, 23),
+    melts: readMelts(v.melts),
   };
 }
 
@@ -115,6 +156,41 @@ export interface Offer {
   label: string;
   count: number;
   price: number;
+}
+
+/** A meltable item the player carries. */
+export interface Meltable {
+  name: string;
+  label: string;
+  count: number;
+  minutes: number;
+}
+/** One batch in the furnace; `readyIn` seconds (0 = ready). */
+export interface MeltBatchView {
+  label: string;
+  count: number;
+  readyIn: number;
+}
+
+export function toMeltables(v: unknown): Meltable[] {
+  return list(v).flatMap((o) =>
+    typeof o.name === "string" &&
+    typeof o.label === "string" &&
+    typeof o.count === "number" &&
+    typeof o.minutes === "number"
+      ? [{ name: o.name, label: o.label, count: o.count, minutes: o.minutes }]
+      : [],
+  );
+}
+
+export function toBatches(v: unknown): MeltBatchView[] {
+  return list(v).flatMap((o) =>
+    typeof o.label === "string" &&
+    typeof o.count === "number" &&
+    typeof o.readyIn === "number"
+      ? [{ label: o.label, count: o.count, readyIn: o.readyIn }]
+      : [],
+  );
 }
 
 export function toOffers(v: unknown): Offer[] {
