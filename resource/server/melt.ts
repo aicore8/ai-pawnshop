@@ -45,8 +45,8 @@ interface Batch {
 
 /**
  * Crash order: a crash may lose a melt or a collect, never duplicate one. Melt takes the items, writes the inventory
- * at once (lib `inventory.save`), then the batch (ai-core `SavePlayer`). Collect writes the batch's removal first,
- * then the outputs. An inventory without a save export falls back to its own timer (ai-inventory's 30 s): the batch
+ * at once (lib `inventory.save`), and only then puts the batch in the metadata and saves it (ai-core `SavePlayer`).
+ * Collect saves the batches' removal and only then gives the outputs. An inventory without a save export falls back to its own timer (ai-inventory's 30 s): the batch
  * is saved `SETTLE_MS` later and collect is refused until then (`unsettled`), so its save cannot store a batch whose
  * items come back; a periodic metadata save inside that window is the one gap left on such inventories.
  */
@@ -191,10 +191,13 @@ onClientCallback(
       out.push({ item: row.result2, count: row.amount2 * count });
     const ms = Math.ceil(count * row.minutes * 60_000);
     list.push({ shop: id, item, count, readyAt: Date.now() + ms, out });
-    writeMeta(source, list);
+    // The batch is written only after the taken items are on disk: a save of the metadata (ours or the periodic one)
+    // can never store a batch next to items that come back.
     if (await inventory.save(source)) {
+      writeMeta(source, list);
       if (isOnline(source)) core.SavePlayer(source);
     } else {
+      writeMeta(source, list);
       unsettled.set(source, Date.now());
       setTimeout(() => settle(source), SETTLE_MS + 500);
     }
@@ -218,21 +221,19 @@ onClientCallback(
     lock: true,
     rate: { count: 1, windowMs: 1000 },
   },
-  (source, id) => {
+  async (source, id) => {
     const at = shopAt(source, id);
     if (!at.shop) return at.error;
     if (settling(source)) return fail("PAWN_ERR_LOADING");
     const now = Date.now();
+    const all = batchesOf(source);
     const keep: Batch[] = [];
-    let given = 0;
+    const ready: Batch[] = [];
     let full = false;
-    for (const batch of batchesOf(source)) {
-      if (!atShop(batch, id) || batch.readyAt > now) {
-        keep.push(batch);
-        continue;
-      }
+    for (const batch of all) {
+      if (!atShop(batch, id) || batch.readyAt > now) keep.push(batch);
       // A batch is handed over whole or kept whole: nothing is lost to a full inventory.
-      if (
+      else if (
         !inventory.canCarryItems(
           source,
           batch.out.map((o) => ({ name: o.item, count: o.count })),
@@ -240,38 +241,50 @@ onClientCallback(
       ) {
         full = true;
         keep.push(batch);
-        continue;
-      }
-      // All outputs or none: one that fails takes back those already given and keeps the batch.
+      } else ready.push(batch);
+    }
+    if (ready.length === 0)
+      return fail(full ? "PAWN_ERR_FULL" : "PAWN_ERR_NOTHING_READY");
+    // The batches' removal reaches the database before any output is given: a crash in between loses them, never
+    // hands them out twice.
+    writeMeta(source, keep);
+    // 15 s at most: a restarting ai-core never answers, and the player's callbacks wait on this one.
+    const saved = await new Promise<boolean>((resolve) => {
+      setTimeout(() => resolve(false), 15_000);
+      core.SavePlayer(source, (ok) => resolve(ok === true));
+    });
+    if (!saved || !isOnline(source)) {
+      if (isOnline(source)) writeMeta(source, all);
+      return fail("PAWN_ERR_LOADING");
+    }
+    let given = 0;
+    const back: Batch[] = [];
+    for (const batch of ready) {
+      // All outputs or none: one that fails takes back those already given and the batch returns.
       const handed: typeof batch.out = [];
       for (const o of batch.out) {
         if (!inventory.addItem(source, o.item, o.count)) break;
         handed.push(o);
       }
-      if (handed.length < batch.out.length) {
-        for (const o of handed)
-          if (!inventory.removeItem(source, o.item, o.count))
-            aiLog(
-              "pawn",
-              `melt rollback could not take back ${o.count} ${o.item}`,
-              {
-                source,
-                metadata: { shop: id },
-              },
-            );
-        full = true;
-        keep.push(batch);
+      if (handed.length === batch.out.length) {
+        given++;
         continue;
       }
-      given++;
+      for (const o of handed)
+        if (!inventory.removeItem(source, o.item, o.count))
+          aiLog(
+            "pawn",
+            `melt rollback could not take back ${o.count} ${o.item}`,
+            { source, metadata: { shop: id } },
+          );
+      back.push(batch);
     }
-    if (given === 0)
-      return fail(full ? "PAWN_ERR_FULL" : "PAWN_ERR_NOTHING_READY");
-    writeMeta(source, keep);
-    // The batch's removal reaches the database before the outputs do.
-    core.SavePlayer(source, (ok) => {
-      if (ok) void inventory.save(source);
-    });
+    if (back.length > 0) {
+      writeMeta(source, [...batchesOf(source), ...back]);
+      core.SavePlayer(source);
+    }
+    void inventory.save(source);
+    if (given === 0) return fail("PAWN_ERR_FULL");
     notify(source, Locale("PAWN_COLLECTED"), "success");
     aiLog("pawn", `collected ${given} melted batches`, {
       source,
