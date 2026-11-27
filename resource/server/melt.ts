@@ -190,14 +190,22 @@ onClientCallback(
     if (row.result2 && row.amount2 > 0)
       out.push({ item: row.result2, count: row.amount2 * count });
     const ms = Math.ceil(count * row.minutes * 60_000);
-    list.push({ shop: id, item, count, readyAt: Date.now() + ms, out });
+    const batch: Batch = {
+      shop: id,
+      item,
+      count,
+      readyAt: Date.now() + ms,
+      out,
+    };
     // The batch is written only after the taken items are on disk: a save of the metadata (ours or the periodic one)
     // can never store a batch next to items that come back.
+    // The list is read again after the wait: a collect (its own lock) may have changed it meanwhile.
     if (await inventory.save(source)) {
-      writeMeta(source, list);
-      if (isOnline(source)) core.SavePlayer(source);
+      if (!isOnline(source)) return { ok: true };
+      writeMeta(source, [...batchesOf(source), batch]);
+      core.SavePlayer(source);
     } else {
-      writeMeta(source, list);
+      writeMeta(source, [...batchesOf(source), batch]);
       unsettled.set(source, Date.now());
       setTimeout(() => settle(source), SETTLE_MS + 500);
     }
@@ -254,7 +262,7 @@ onClientCallback(
       core.SavePlayer(source, (ok) => resolve(ok === true));
     });
     if (!saved || !isOnline(source)) {
-      if (isOnline(source)) writeMeta(source, all);
+      if (isOnline(source)) writeMeta(source, [...batchesOf(source), ...ready]);
       return fail("PAWN_ERR_LOADING");
     }
     let given = 0;
