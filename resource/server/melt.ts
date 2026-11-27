@@ -151,7 +151,15 @@ onClientCallback(
     const at = shopAt(source, id);
     if (!at.shop) return at.error;
     const row = at.shop.melts.find((m) => m.item === item);
-    if (!row) return fail("PAWN_ERR_NOT_MELTING");
+    // A result the inventory does not know could never be collected: refuse before the items are taken.
+    if (
+      !row ||
+      !inventory.getItemDefinition(row.result) ||
+      (row.result2 !== "" &&
+        row.amount2 > 0 &&
+        !inventory.getItemDefinition(row.result2))
+    )
+      return fail("PAWN_ERR_NOT_MELTING");
     const list = batchesOf(source);
     if (
       list.length >= MAX_STORED ||
