@@ -46,10 +46,12 @@ interface Batch {
 
 /**
  * ai-inventory writes a changed inventory within 30 s, ai-core's metadata only every 5 min unless asked. So a crash
- * may lose a melt or a collect, never duplicate one: melt saves the batch once its items are on disk (`settle`; a crash
+ * should lose a melt or a collect rather than duplicate one: melt saves the batch once its items are on disk (`settle`; a crash
  * before loses the batch, the items are taken), collect saves at once (a crash before the inventory write loses the
  * outputs, the batch is gone), and collect waits until the newest batch's items are on disk (`SETTLE_MS`) so its
- * save cannot store a batch whose items come back. Open: an inventory save export would close the rest.
+ * save cannot store a batch whose items come back. Open: ai-core's periodic save (or another script's `SavePlayer`)
+ * landing in the 30 s after a melt still stores the batch early, so a crash then duplicates; an inventory save export
+ * would close it.
  */
 const SETTLE_MS = 35_000;
 
