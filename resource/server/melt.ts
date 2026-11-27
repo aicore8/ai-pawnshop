@@ -30,6 +30,8 @@ import { core, shops } from "./content";
  */
 const META = "pawnMelts";
 const MAX_BATCHES = 5;
+/** Kept at most, batches of deleted shops included (never cut on read: that would lose them on the next save). */
+const MAX_STORED = 20;
 
 interface Batch {
   shop: string;
@@ -57,7 +59,7 @@ export function shopAt(source: number, id: string) {
 function batchesOf(source: number): Batch[] {
   const raw: unknown = core.GetMeta(source, META);
   if (!Array.isArray(raw)) return [];
-  return raw.slice(0, MAX_BATCHES).flatMap((v) => {
+  return raw.slice(0, MAX_STORED).flatMap((v) => {
     const b = record(v);
     const out = Array.isArray(b.out)
       ? b.out.flatMap((o) => {
@@ -84,8 +86,18 @@ function batchesOf(source: number): Batch[] {
   });
 }
 
-const save = (source: number, list: Batch[]) =>
+/**
+ * Written and saved at once: metadata alone is flushed every few minutes, the inventory every 30 s, so without the
+ * save a crash could bring a collected batch back next to its items.
+ */
+function save(source: number, list: Batch[]): void {
   core.SetMeta(source, META, list.length ? list : null);
+  core.SavePlayer(source);
+}
+
+/** A batch counts and waits at its shop; one of a shop that no longer exists is collected at any shop. */
+const atShop = (batch: Batch, id: string) =>
+  batch.shop === id || !shops.get(batch.shop);
 
 const labelOf = (item: string) =>
   inventory.getItemDefinition(item)?.label ?? item;
@@ -112,7 +124,7 @@ onClientCallback(
     }
     const now = Date.now();
     const batches: MeltBatchView[] = batchesOf(source)
-      .filter((b) => b.shop === id)
+      .filter((b) => atShop(b, id))
       .map((b) => ({
         label: labelOf(b.item),
         count: b.count,
@@ -141,7 +153,11 @@ onClientCallback(
     const row = at.shop.melts.find((m) => m.item === item);
     if (!row) return fail("PAWN_ERR_NOT_MELTING");
     const list = batchesOf(source);
-    if (list.length >= MAX_BATCHES) return fail("PAWN_ERR_FURNACE_FULL");
+    if (
+      list.length >= MAX_STORED ||
+      list.filter((b) => shops.get(b.shop)).length >= MAX_BATCHES
+    )
+      return fail("PAWN_ERR_FURNACE_FULL");
     if (!inventory.removeItem(source, item, count))
       return fail("PAWN_ERR_COUNT");
     const out = [{ item: row.result, count: row.amount * count }];
@@ -174,7 +190,7 @@ onClientCallback(
     let given = 0;
     let full = false;
     for (const batch of batchesOf(source)) {
-      if (batch.shop !== id || batch.readyAt > now) {
+      if (!atShop(batch, id) || batch.readyAt > now) {
         keep.push(batch);
         continue;
       }
@@ -189,7 +205,18 @@ onClientCallback(
         keep.push(batch);
         continue;
       }
-      for (const o of batch.out) inventory.addItem(source, o.item, o.count);
+      // All outputs or none: one that fails takes back those already given and keeps the batch.
+      const handed: typeof batch.out = [];
+      for (const o of batch.out) {
+        if (!inventory.addItem(source, o.item, o.count)) break;
+        handed.push(o);
+      }
+      if (handed.length < batch.out.length) {
+        for (const o of handed) inventory.removeItem(source, o.item, o.count);
+        full = true;
+        keep.push(batch);
+        continue;
+      }
       given++;
     }
     save(source, keep);
