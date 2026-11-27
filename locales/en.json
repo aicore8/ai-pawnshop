@@ -86,5 +86,6 @@
   "ADMIN_F_MELT_RESULT": "Gives",
   "ADMIN_F_MELT_AMOUNT": "Amount",
   "ADMIN_F_MELT_RESULT2": "Also gives",
-  "ADMIN_F_MELT_AMOUNT2": "Amount"
+  "ADMIN_F_MELT_AMOUNT2": "Amount",
+  "PAWN_ERR_LOADING": "The furnace is still taking your last load. Try again in a minute."
 }

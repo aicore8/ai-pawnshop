@@ -39,7 +39,18 @@ interface Batch {
   count: number;
   readyAt: number;
   out: Array<{ item: string; count: number }>;
+  /** When it was started (ms); missing on batches stored before this field. */
+  at?: number;
 }
+
+/**
+ * ai-inventory writes a changed inventory within 30 s, ai-core's metadata only every 5 min unless asked. So a crash
+ * may lose a melt or a collect, never duplicate one: melt leaves the batch to the next metadata save (a crash before
+ * it loses the batch, the items are taken), collect saves at once (a crash before the inventory write loses the
+ * outputs, the batch is gone), and collect waits until the newest batch's items are on disk (`SETTLE_MS`) so its
+ * save cannot store a batch whose items come back. Open: an inventory save export would close the rest.
+ */
+const SETTLE_MS = 35_000;
 
 /** The shop is open by the game clock (no clock script: always). */
 export function isOpen(shop: Shop): boolean {
@@ -90,9 +101,9 @@ function batchesOf(source: number): Batch[] {
  * Written and saved at once: metadata alone is flushed every few minutes, the inventory every 30 s, so without the
  * save a crash could bring a collected batch back next to its items.
  */
-function save(source: number, list: Batch[]): void {
+function store(source: number, list: Batch[], now: boolean): void {
   core.SetMeta(source, META, list.length ? list : null);
-  core.SavePlayer(source);
+  if (now) core.SavePlayer(source);
 }
 
 /** A batch counts and waits at its shop; one of a shop that no longer exists is collected at any shop. */
@@ -146,6 +157,7 @@ onClientCallback(
         : [shop, name, n];
     },
     lock: true,
+    rate: { count: 1, windowMs: 1000 },
   },
   (source, id, item, count) => {
     const at = shopAt(source, id);
@@ -172,8 +184,9 @@ onClientCallback(
     if (row.result2 && row.amount2 > 0)
       out.push({ item: row.result2, count: row.amount2 * count });
     const ms = Math.ceil(count * row.minutes * 60_000);
-    list.push({ shop: id, item, count, readyAt: Date.now() + ms, out });
-    save(source, list);
+    const now = Date.now();
+    list.push({ shop: id, item, count, readyAt: now + ms, out, at: now });
+    store(source, list, false);
     notify(
       source,
       Locale("PAWN_MELTING", Math.max(1, Math.ceil(ms / 60_000))),
@@ -189,11 +202,21 @@ onClientCallback(
 
 onClientCallback(
   EVENTS.collect,
-  { args: oneArg((v) => readText(v, 64)), lock: true },
+  {
+    args: oneArg((v) => readText(v, 64)),
+    lock: true,
+    rate: { count: 1, windowMs: 1000 },
+  },
   (source, id) => {
     const at = shopAt(source, id);
     if (!at.shop) return at.error;
     const now = Date.now();
+    if (
+      batchesOf(source).some(
+        (b) => b.at !== undefined && now - b.at < SETTLE_MS,
+      )
+    )
+      return fail("PAWN_ERR_LOADING");
     const keep: Batch[] = [];
     let given = 0;
     let full = false;
@@ -220,16 +243,25 @@ onClientCallback(
         handed.push(o);
       }
       if (handed.length < batch.out.length) {
-        for (const o of handed) inventory.removeItem(source, o.item, o.count);
+        for (const o of handed)
+          if (!inventory.removeItem(source, o.item, o.count))
+            aiLog(
+              "pawn",
+              `melt rollback could not take back ${o.count} ${o.item}`,
+              {
+                source,
+                metadata: { shop: id },
+              },
+            );
         full = true;
         keep.push(batch);
         continue;
       }
       given++;
     }
-    save(source, keep);
     if (given === 0)
       return fail(full ? "PAWN_ERR_FULL" : "PAWN_ERR_NOTHING_READY");
+    store(source, keep, true);
     notify(source, Locale("PAWN_COLLECTED"), "success");
     aiLog("pawn", `collected ${given} melted batches`, {
       source,
