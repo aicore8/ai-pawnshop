@@ -2,6 +2,7 @@ import {
   aiLog,
   inventory,
   isNear,
+  isOnline,
   notify,
   onClientCallback,
   world,
@@ -45,8 +46,8 @@ interface Batch {
 
 /**
  * ai-inventory writes a changed inventory within 30 s, ai-core's metadata only every 5 min unless asked. So a crash
- * may lose a melt or a collect, never duplicate one: melt leaves the batch to the next metadata save (a crash before
- * it loses the batch, the items are taken), collect saves at once (a crash before the inventory write loses the
+ * may lose a melt or a collect, never duplicate one: melt saves the batch once its items are on disk (`settle`; a crash
+ * before loses the batch, the items are taken), collect saves at once (a crash before the inventory write loses the
  * outputs, the batch is gone), and collect waits until the newest batch's items are on disk (`SETTLE_MS`) so its
  * save cannot store a batch whose items come back. Open: an inventory save export would close the rest.
  */
@@ -101,6 +102,20 @@ function batchesOf(source: number): Batch[] {
  * Written and saved at once: metadata alone is flushed every few minutes, the inventory every 30 s, so without the
  * save a crash could bring a collected batch back next to its items.
  */
+/**
+ * The batch is saved once the inventory has written the taken items (a crash before loses it, about 35 s at most);
+ * skipped while a newer batch is still settling, whose own timer saves both.
+ */
+function settle(source: number): void {
+  if (!isOnline(source)) return;
+  const now = Date.now();
+  if (
+    batchesOf(source).some((b) => b.at !== undefined && now - b.at < SETTLE_MS)
+  )
+    return;
+  core.SavePlayer(source);
+}
+
 function store(source: number, list: Batch[], now: boolean): void {
   core.SetMeta(source, META, list.length ? list : null);
   if (now) core.SavePlayer(source);
@@ -187,6 +202,7 @@ onClientCallback(
     const now = Date.now();
     list.push({ shop: id, item, count, readyAt: now + ms, out, at: now });
     store(source, list, false);
+    setTimeout(() => settle(source), SETTLE_MS + 500);
     notify(
       source,
       Locale("PAWN_MELTING", Math.max(1, Math.ceil(ms / 60_000))),
