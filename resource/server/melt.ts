@@ -5,6 +5,7 @@ import {
   isOnline,
   notify,
   onClientCallback,
+  PlayerMap,
   world,
 } from "@aicore8/lib/server";
 import {
@@ -40,20 +41,18 @@ interface Batch {
   count: number;
   readyAt: number;
   out: Array<{ item: string; count: number }>;
-  /** When it was started (ms); missing on batches stored before this field. */
-  at?: number;
 }
 
 /**
- * ai-inventory writes a changed inventory within 30 s, ai-core's metadata only every 5 min unless asked. So a crash
- * should lose a melt or a collect rather than duplicate one: melt saves the batch once its items are on disk (`settle`; a crash
- * before loses the batch, the items are taken), collect saves at once (a crash before the inventory write loses the
- * outputs, the batch is gone), and collect waits until the newest batch's items are on disk (`SETTLE_MS`) so its
- * save cannot store a batch whose items come back. Open: ai-core's periodic save (or another script's `SavePlayer`)
- * landing in the 30 s after a melt still stores the batch early, so a crash then duplicates; an inventory save export
- * would close it.
+ * Crash order: a crash may lose a melt or a collect, never duplicate one. Melt takes the items, writes the inventory
+ * at once (lib `inventory.save`), then the batch (ai-core `SavePlayer`). Collect writes the batch's removal first,
+ * then the outputs. An inventory without a save export falls back to its own timer (ai-inventory's 30 s): the batch
+ * is saved `SETTLE_MS` later and collect is refused until then (`unsettled`), so its save cannot store a batch whose
+ * items come back; a periodic metadata save inside that window is the one gap left on such inventories.
  */
 const SETTLE_MS = 35_000;
+/** Players whose last melt could not write the inventory at once: when it happened. */
+const unsettled = new PlayerMap<number>();
 
 /** The shop is open by the game clock (no clock script: always). */
 export function isOpen(shop: Shop): boolean {
@@ -100,28 +99,18 @@ function batchesOf(source: number): Batch[] {
   });
 }
 
-/**
- * Written and saved at once: metadata alone is flushed every few minutes, the inventory every 30 s, so without the
- * save a crash could bring a collected batch back next to its items.
- */
-/**
- * The batch is saved once the inventory has written the taken items (a crash before loses it, about 35 s at most);
- * skipped while a newer batch is still settling, whose own timer saves both.
- */
+const settling = (source: number) =>
+  Date.now() - (unsettled.get(source) ?? 0) < SETTLE_MS;
+
+/** Fallback: the batch is saved once the inventory's own timer wrote the taken items; a newer melt's timer saves both. */
 function settle(source: number): void {
-  if (!isOnline(source)) return;
-  const now = Date.now();
-  if (
-    batchesOf(source).some((b) => b.at !== undefined && now - b.at < SETTLE_MS)
-  )
-    return;
+  if (!isOnline(source) || settling(source)) return;
+  unsettled.delete(source);
   core.SavePlayer(source);
 }
 
-function store(source: number, list: Batch[], now: boolean): void {
+const writeMeta = (source: number, list: Batch[]) =>
   core.SetMeta(source, META, list.length ? list : null);
-  if (now) core.SavePlayer(source);
-}
 
 /** A batch counts and waits at its shop; one of a shop that no longer exists is collected at any shop. */
 const atShop = (batch: Batch, id: string) =>
@@ -176,7 +165,7 @@ onClientCallback(
     lock: true,
     rate: { count: 1, windowMs: 1000 },
   },
-  (source, id, item, count) => {
+  async (source, id, item, count) => {
     const at = shopAt(source, id);
     if (!at.shop) return at.error;
     const row = at.shop.melts.find((m) => m.item === item);
@@ -201,10 +190,14 @@ onClientCallback(
     if (row.result2 && row.amount2 > 0)
       out.push({ item: row.result2, count: row.amount2 * count });
     const ms = Math.ceil(count * row.minutes * 60_000);
-    const now = Date.now();
-    list.push({ shop: id, item, count, readyAt: now + ms, out, at: now });
-    store(source, list, false);
-    setTimeout(() => settle(source), SETTLE_MS + 500);
+    list.push({ shop: id, item, count, readyAt: Date.now() + ms, out });
+    writeMeta(source, list);
+    if (await inventory.save(source)) {
+      if (isOnline(source)) core.SavePlayer(source);
+    } else {
+      unsettled.set(source, Date.now());
+      setTimeout(() => settle(source), SETTLE_MS + 500);
+    }
     notify(
       source,
       Locale("PAWN_MELTING", Math.max(1, Math.ceil(ms / 60_000))),
@@ -228,13 +221,8 @@ onClientCallback(
   (source, id) => {
     const at = shopAt(source, id);
     if (!at.shop) return at.error;
+    if (settling(source)) return fail("PAWN_ERR_LOADING");
     const now = Date.now();
-    if (
-      batchesOf(source).some(
-        (b) => b.at !== undefined && now - b.at < SETTLE_MS,
-      )
-    )
-      return fail("PAWN_ERR_LOADING");
     const keep: Batch[] = [];
     let given = 0;
     let full = false;
@@ -279,7 +267,11 @@ onClientCallback(
     }
     if (given === 0)
       return fail(full ? "PAWN_ERR_FULL" : "PAWN_ERR_NOTHING_READY");
-    store(source, keep, true);
+    writeMeta(source, keep);
+    // The batch's removal reaches the database before the outputs do.
+    core.SavePlayer(source, (ok) => {
+      if (ok) void inventory.save(source);
+    });
     notify(source, Locale("PAWN_COLLECTED"), "success");
     aiLog("pawn", `collected ${given} melted batches`, {
       source,
