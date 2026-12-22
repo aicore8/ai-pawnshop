@@ -1,6 +1,6 @@
 # ai-pawnshop
 
-Pawnshops that buy items at panel prices, and scrapyards that take unregistered vehicles apart for materials. Depends on ai-core (money, menu, input, prompts, progress); uses the active inventory through ai-core's inventory layer (lib `inventory`) and ai-vehicles (owned check).
+Pawnshops that buy items at panel prices, and scrapyards that take unregistered vehicles apart for materials. Depends on ai-core (money) and ai-lib's UI (menu, input, prompts and progress); uses the active inventory through ai-core's inventory layer (lib `inventory`) and ai-vehicles (owned check).
 
 ## Decisions
 
