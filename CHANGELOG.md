@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.1](https://github.com/aicore8/ai-pawnshop/compare/v0.2.0...v0.2.1) (2026-12-22)
+
+
+### Documentation
+
+* menus, prompts and progress come from ai-lib ([10773f0](https://github.com/aicore8/ai-pawnshop/commit/10773f05509596e42abe4abda4eea589ffbffaac))
+* **rules:** match the note to the current code ([8bc09b6](https://github.com/aicore8/ai-pawnshop/commit/8bc09b6947cdb27fb8f12e5dfa9d01fd3f0a00ba))
+
 ## [0.2.0](https://github.com/aicore8/ai-pawnshop/compare/v0.1.6...v0.2.0) (2026-11-28)
 
 
