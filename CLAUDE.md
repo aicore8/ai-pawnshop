@@ -5,7 +5,7 @@ Pawnshops that buy items at panel prices, and scrapyards that take unregistered 
 ## Decisions
 
 - The sell menu takes one snapshot of the shop's offers per open (`offers`), sales return `{ ok }` and the menu asks again.
-- Scrapping is the two-step timed action (lib `PendingActions`: token, 80% time check); the vehicle is deleted on the server. Only world vehicles are taken: a server-created vehicle (population type 7 "mission": rentals, job and service cars, owned cars, the armored truck) or one registered in ai-vehicles is refused (`PAWN_ERR_OWNED`).
+- Scrapping is a lib `progressFor` started by the `scrapStart` callback, which answers `{ ok }` at once; the yard, the distance and the empty driver seat are checked again after the bar, then the server deletes the vehicle. Only world vehicles are taken: a server-created vehicle (population type 7 "mission": rentals, job and service cars, owned cars, the armored truck) or one registered in ai-vehicles is refused (`PAWN_ERR_OWNED`).
 - The scrap cooldown is a lib `KeyedCooldowns` by character id, so a reconnect does not reset it.
 - Each shop and yard has its blip look in the panel (`blipStyle`, `blip` widget) next to its on / off switch.
 - Opening hours per shop (`openFrom` / `openTo`, in-game clock through lib `world.getTime()`, both included, past midnight wraps, equal = always; lib `inHours`; kora_pawnshop): offers, sales and melting are refused while closed (`PAWN_ERR_CLOSED`); without a clock script the shop is always open.
